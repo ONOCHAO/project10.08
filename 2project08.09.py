@@ -3,8 +3,9 @@ import os
 import subprocess
 import re
 from PyQt5.QtWidgets import (
-    QApplication, QWidget, QLabel, QLineEdit, QTextEdit,
-    QPushButton, QVBoxLayout, QHBoxLayout, QMessageBox
+    QApplication, QMainWindow, QWidget, QLabel, QTextEdit,
+    QPushButton, QVBoxLayout, QHBoxLayout, QMessageBox,
+    QFileDialog, QToolBar, QAction
 )
 from PyQt5.QtCore import Qt, QSettings
 from PyQt5.QtGui import QSyntaxHighlighter, QTextCharFormat, QColor, QFont
@@ -14,7 +15,6 @@ class PythonHighlighter(QSyntaxHighlighter):
         super(PythonHighlighter, self).__init__(parent)
         self.highlighting_rules = []
 
-        # Ключевые слова
         keyword_format = QTextCharFormat()
         keyword_format.setForeground(QColor("#FF9800"))
         keyword_format.setFontWeight(QFont.Bold)
@@ -27,13 +27,11 @@ class PythonHighlighter(QSyntaxHighlighter):
             pattern = re.compile(r"\b" + word + r"\b")
             self.highlighting_rules.append((pattern, keyword_format))
 
-        # Строки
         string_format = QTextCharFormat()
         string_format.setForeground(QColor("#80cbc4"))
         self.highlighting_rules.append((re.compile(r'"[^"]*"'), string_format))
         self.highlighting_rules.append((re.compile(r"'[^']*'"), string_format))
 
-        # Комментарии
         comment_format = QTextCharFormat()
         comment_format.setForeground(QColor("#757575"))
         comment_format.setFontItalic(True)
@@ -45,12 +43,17 @@ class PythonHighlighter(QSyntaxHighlighter):
                 start, end = match.span()
                 self.setFormat(start, end - start, fmt)
 
-class FileEditor(QWidget):
+class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Файловый редактор")
         self.setFixedSize(800, 650)
         self.settings = QSettings("MyCompany", "FileEditor")
+        self.current_path = None
+        self.initUI()
+        self.load_recent_files()
+
+    def initUI(self):
         self.setStyleSheet("""
             QWidget {
                 background-color: #121212;
@@ -62,7 +65,7 @@ class FileEditor(QWidget):
                 color: #bbbbbb;
                 font-weight: bold;
             }
-            QLineEdit, QTextEdit {
+            QTextEdit {
                 background-color: #1e1e1e;
                 color: #ffffff;
                 border: 1px solid #333333;
@@ -80,12 +83,9 @@ class FileEditor(QWidget):
                 background-color: #3a3a3a;
             }
         """)
-        self.initUI()
-        self.load_recent_files()
 
-    def initUI(self):
-        self.filename_input = QLineEdit()
-        self.filename_input.setPlaceholderText("Название файла (например, script.py)")
+        central_widget = QWidget()
+        self.setCentralWidget(central_widget)
 
         self.content_input = QTextEdit()
         self.content_input.setPlaceholderText("Содержимое файла")
@@ -100,26 +100,26 @@ class FileEditor(QWidget):
         self.recent_files_widget = QWidget()
         self.recent_files_widget.setLayout(self.recent_files_layout)
 
-        open_btn = QPushButton("📂 Открыть")
-        save_btn = QPushButton("💾 Сохранить")
-        run_btn = QPushButton("▶ Запустить")
-        clear_btn = QPushButton("🧹 Очистить")
+        toolbar = QToolBar("Инструменты")
+        self.addToolBar(toolbar)
 
-        open_btn.clicked.connect(self.open_file)
-        save_btn.clicked.connect(self.save_file)
-        run_btn.clicked.connect(self.run_script)
-        clear_btn.clicked.connect(self.clear_fields)
+        open_action = QAction("📂 Открыть", self)
+        open_action.triggered.connect(self.open_file_dialog)
+        toolbar.addAction(open_action)
 
-        top_buttons = QHBoxLayout()
-        top_buttons.addWidget(open_btn)
-        top_buttons.addWidget(save_btn)
-        top_buttons.addWidget(run_btn)
-        top_buttons.addWidget(clear_btn)
+        save_action = QAction("💾 Сохранить", self)
+        save_action.triggered.connect(self.save_file)
+        toolbar.addAction(save_action)
+
+        run_action = QAction("▶ Запустить", self)
+        run_action.triggered.connect(self.run_script)
+        toolbar.addAction(run_action)
+
+        clear_action = QAction("🧹 Очистить", self)
+        clear_action.triggered.connect(self.clear_fields)
+        toolbar.addAction(clear_action)
 
         layout = QVBoxLayout()
-        layout.addWidget(QLabel("Файл:"))
-        layout.addWidget(self.filename_input)
-        layout.addLayout(top_buttons)
         layout.addWidget(QLabel("Последние файлы:"))
         layout.addWidget(self.recent_files_widget)
         layout.addWidget(QLabel("Редактирование:"))
@@ -127,11 +127,18 @@ class FileEditor(QWidget):
         layout.addWidget(QLabel("Консольный вывод:"))
         layout.addWidget(self.console_output)
 
-        self.setLayout(layout)
+        central_widget.setLayout(layout)
 
-    def get_full_path(self):
-        filename = self.filename_input.text().strip()
-        return os.path.join(os.getcwd(), filename)
+    def open_file_dialog(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Открыть файл", "", "Python Files (*.py);;All Files (*)")
+        if path:
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    self.content_input.setPlainText(f.read())
+                self.current_path = path
+                self.add_to_recent(path)
+            except Exception as e:
+                QMessageBox.critical(self, "Ошибка", f"Не удалось открыть файл:\n{str(e)}")
 
     def add_to_recent(self, path):
         if not os.path.isfile(path):
@@ -159,43 +166,28 @@ class FileEditor(QWidget):
     def load_recent_file(self, path):
         try:
             with open(path, "r", encoding="utf-8") as f:
-                self.filename_input.setText(os.path.basename(path))
                 self.content_input.setPlainText(f.read())
-        except Exception as e:
-            QMessageBox.critical(self, "Ошибка", f"Не удалось открыть файл:\n{str(e)}")
-
-    def open_file(self):
-        path = self.get_full_path()
-        if not os.path.isfile(path):
-            QMessageBox.warning(self, "Ошибка", "Файл не найден.")
-            return
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                self.content_input.setPlainText(f.read())
-            self.add_to_recent(path)
+            self.current_path = path
         except Exception as e:
             QMessageBox.critical(self, "Ошибка", f"Не удалось открыть файл:\n{str(e)}")
 
     def save_file(self):
-        path = self.get_full_path()
-        content = self.content_input.toPlainText()
-        if not path:
-            QMessageBox.warning(self, "Ошибка", "Укажите название файла.")
+        if not self.current_path:
+            QMessageBox.warning(self, "Ошибка", "Сначала откройте файл.")
             return
+        content = self.content_input.toPlainText()
         try:
-            with open(path, "w", encoding="utf-8") as f:
+            with open(self.current_path, "w", encoding="utf-8") as f:
                 f.write(content)
             QMessageBox.information(self, "Успех", "Файл сохранён.")
-            self.add_to_recent(path)
         except Exception as e:
             QMessageBox.critical(self, "Ошибка", f"Не удалось сохранить файл:\n{str(e)}")
 
     def run_script(self):
-        script_path = self.get_full_path()
-        if not os.path.isfile(script_path):
-            QMessageBox.warning(self, "Ошибка", f"Файл не найден:\n{script_path}")
+        if not self.current_path or not os.path.isfile(self.current_path):
+            QMessageBox.warning(self, "Ошибка", "Файл не найден.")
             return
-        command = ["python", script_path]
+        command = ["python", self.current_path]
         try:
             result = subprocess.run(command, capture_output=True, text=True, check=True)
             self.console_output.setPlainText(result.stdout)
@@ -203,12 +195,11 @@ class FileEditor(QWidget):
             self.console_output.setPlainText(f"Ошибка выполнения:\n{e.stderr}")
 
     def clear_fields(self):
-        self.filename_input.clear()
         self.content_input.clear()
         self.console_output.clear()
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
-    window = FileEditor()
+    window = MainWindow()
     window.show()
     sys.exit(app.exec_())
